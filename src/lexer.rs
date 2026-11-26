@@ -66,6 +66,10 @@ fn num(char: u8) -> bool {
     matches!(char, b'0'..=b'9')
 }
 
+fn hex(char: u8) -> bool {
+    matches!(char, b'0'..=b'9' | b'a'..=b'f' | b'A'..=b'F')
+}
+
 fn word(char: u8) -> bool {
     matches!(char, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_')
 }
@@ -185,16 +189,20 @@ impl<'a> Lexer<'a> {
                     }
                 }
             },
-            b'0'..=b'9' => {
-                if self.peek() == b'x' {
+            b'0'..=b'9' | b'-' => {
+                if char == b'0' && self.peek() == b'x' {
                     self.advance()?;
-                }
-                while num(self.peek()) {
-                    self.advance()?;
+                    while !self.at_end() && hex(self.peek()) {
+                        self.advance()?;
+                    }
+                } else {
+                    while !self.at_end() && num(self.peek()) {
+                        self.advance()?;
+                    }
                 }
                 Immediate
             },
-            _ => bail!("Invalid token {}", char)
+            _ => bail!("Invalid token {}", char as char)
         };
 
         self.add_token(kind);

@@ -21,5 +21,7 @@ fn main() -> Result<()> {
     let parser = Parser::new(&source, tokens)?;
     let program = parser.parse()?;
 
+    println!("{}", program);
+
     Ok(())
 }

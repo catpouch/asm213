@@ -98,9 +98,9 @@ impl fmt::Display for Instruction {
         }
         match self {
             Instruction::LdImm { imm, rd } => write!(f, "ld ${:#x}, {}", imm, rd),
-            Instruction::LdOff { off, rs, rd } => write!(f, "ld {}({}), {}", off.0 * 4, rs, rd),
+            Instruction::LdOff { off, rs, rd } => write!(f, "ld {}({}), {}", (off.0 as i8) as i16 * 4, rs, rd),
             Instruction::LdIdx { rs, ri, rd } => write!(f, "ld ({},{},4), {}", rs, ri, rd),
-            Instruction::StOff { rs, off, rd } => write!(f, "st {}, {}({})", rs, off.0 * 4, rd),
+            Instruction::StOff { rs, off, rd } => write!(f, "st {}, {}({})", rs, (off.0 as i8) as i16 * 4, rd),
             Instruction::StIdx { rs, rd, ri } => write!(f, "st {}, ({},{},4)", rs, rd, ri),
             Instruction::Halt => write!(f, "halt"),
             Instruction::Nop => write!(f, "nop"),
@@ -125,15 +125,14 @@ impl fmt::Display for Instruction {
             Instruction::Bgt { rr, a } => write!(f, "bgt {}, {a}", rr),
             Instruction::JLab { a } => write!(f, "j {a}"),
             Instruction::JAdd { a } => write!(f, "j {:#x}", a),
-            Instruction::JInd { rd, off } => write!(f, "j {}({})", off * 2, rd),
-            Instruction::JDInd { rd, off } => write!(f, "j *{}({})", off * 4, rd),
+            Instruction::JInd { rd, off } => write!(f, "j {}({})", (*off as i8) as i16 * 2, rd),
+            Instruction::JDInd { rd, off } => write!(f, "j *{}({})", (*off as i8) as i16 * 4, rd),
             Instruction::JDIdx { rd, ri } => write!(f, "j *({},{},4)", rd, ri),
-            Instruction::Gpc { off, rd } => write!(f, "gpc ${}, {}", off.0 * 2, rd),
+            Instruction::Gpc { off, rd } => write!(f, "gpc ${}, {}", off.0 as u16 * 2, rd),
             Instruction::Sys { call } => write!(f, "sys ${}", call),
-            Instruction::Long(val) => write!(f, "\t.long {:#x}", val),
+            Instruction::Long(val) => write!(f, ".long {:#x}", val),
             Instruction::Label(label) => write!(f, "{label}:"),
         }?;
-        write!(f, "\n")?;
         Ok(())
     }
 }
