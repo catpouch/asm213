@@ -1,11 +1,12 @@
 use std::fs;
 use anyhow::Result;
 
-use crate::{lexer::Lexer, parser::Parser};
+use crate::{codegen::Codegen, lexer::Lexer, parser::Parser};
 
 mod lexer;
 mod parser;
 mod isa;
+mod codegen;
 
 const MAX_REGS: u8 = 8; // cannot exceed 16
 
@@ -22,6 +23,13 @@ fn main() -> Result<()> {
     let program = parser.parse()?;
 
     println!("{}", program);
+
+    let generator = Codegen::new(program);
+    let bytes_out = generator.generate()?;
+
+    for byte in &bytes_out {
+        print!("{:02x}", byte);
+    }
 
     Ok(())
 }

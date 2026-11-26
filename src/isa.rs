@@ -51,6 +51,23 @@ pub enum Instruction {
     Label(Label)
 }
 
+impl Instruction {
+    pub fn get_size(&self) -> u32 {
+        match self {
+            Self::JLab{ .. } | Self::JAdd{ .. } | Self::LdImm{ .. } => 6,
+            Self::Long(..) => 4,
+            Self::Label(..) => 0,
+            _ => 2
+        }
+    }
+}
+
+impl Imm4 {
+    pub fn get_val(&self) -> u8 {
+        self.0
+    }
+}
+
 impl TryFrom<u8> for Register {
     type Error = anyhow::Error;
 

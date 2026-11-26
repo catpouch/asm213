@@ -308,7 +308,7 @@ impl<'a> Parser<'a> {
                 Sys => { self.parse_syscall()? },
                 _ => { bail!("Invalid token detected: expected instruction or assembler directive, found '{}'", token.get_str(self.source)) }
             };
-            println!("{}", inst);
+            self.instructions.push(inst);
         }
 
         Ok(isa::Program(self.instructions))

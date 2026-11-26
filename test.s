@@ -10,7 +10,7 @@ test: .long 0xff00
     st r0,(r0,r0,4)
     halt
     nop
-    mov r0, r0
+fakelabel: mov r0, r0
     add r0, r0
     and r0, r0
     inc r0
@@ -21,9 +21,9 @@ test: .long 0xff00
     shl $4, r0
     shr $4, r0
     br fakelabel
-    beq r0, fakelabel2
-    bgt r0, fake_label
-    j real
+    beq r0, fakelabel
+    bgt r0, fakelabel
+    j test
     gpc $10, r0
     j 8(r0)
     j *4(r0)
