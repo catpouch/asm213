@@ -42,6 +42,11 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn optional(&mut self, token: TokenType) -> Option<Token> {
+        let next = self.peek().ok()?;
+        if next.kind == token { Some(next) } else { None }
+    }
+
     fn peek(&self) -> Result<Token> {
         if self.at_end() {
             bail!("Out of tokens!");
@@ -56,17 +61,28 @@ impl<'a> Parser<'a> {
         Ok(self.tokens[self.current + 1])
     }
 
-    fn parse_signed_imm(&mut self) -> Result<i32> {
-        let token = self.expect(Immediate)?;
+    fn parse_imm_token(&self, token: Token) -> Result<i64> {
         let lexeme = token.get_str(&self.source);
         if lexeme.starts_with("0x") {
-            Ok(u32::from_str_radix(&lexeme[2..], 16)? as i32)
+            Ok(u64::from_str_radix(&lexeme[2..], 16)? as i64)
         } else {
             Ok(lexeme.parse()?)
         }
     }
 
-    fn parse_unsigned_imm(&mut self) -> Result<u32> {
+    fn parse_imm_i32(&mut self) -> Result<i32> {
+        let token = self.expect(Immediate)?;
+        Ok(self.parse_imm_token(token)? as i32)
+
+        // let lexeme = token.get_str(&self.source);
+        // if lexeme.starts_with("0x") {
+        //     Ok(u32::from_str_radix(&lexeme[2..], 16)? as i32)
+        // } else {
+        //     Ok(lexeme.parse()?)
+        // }
+    }
+
+    fn parse_imm_u32(&mut self) -> Result<u32> {
         let token = self.expect(Immediate)?;
         let lexeme = token.get_str(&self.source);
         if lexeme.starts_with("0x") {
@@ -87,46 +103,70 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_long(&mut self) -> Result<Instruction> {
-        let val = self.parse_signed_imm()? as u32;
+        let val = self.parse_imm_i32()? as u32;
         Ok(Instruction::Long(val))
     }
 
     fn parse_load(&mut self) -> Result<Instruction> {
-        let token = self.peek()?;
-        Ok(match token.kind {
-            Dollar => {
-                self.advance()?;
-                let imm = self.parse_signed_imm()? as u32;
-                self.expect(Comma)?;
-                let rd = self.parse_reg()?;
-                Instruction::LdImm { imm, rd }
-            },
-            Immediate => {
-                let imm = self.parse_signed_imm()?;
-                if imm % 4 != 0 { bail!("Load offset is not a multiple of 4") }
-                let off: isa::Imm4 = (imm / 4).try_into()?;
-                self.expect(LeftParen)?;
-                let rs = self.parse_reg()?;
-                self.expect(RightParen)?;
-                self.expect(Comma)?;
-                let rd = self.parse_reg()?;
-                Instruction::LdOff { off, rs, rd }
-            },
-            LeftParen => {
-                self.advance()?;
-                let rs = self.parse_reg()?;
-                self.expect(Comma)?;
-                let ri = self.parse_reg()?;
-                self.expect(Comma)?;
-                let bullshit = self.expect(Immediate)?.get_str(self.source);
-                if bullshit != "4" {bail!("Expected '4', found '{bullshit}'")}
-                self.expect(RightParen)?;
-                self.expect(Comma)?;
-                let rd = self.parse_reg()?;
-                Instruction::LdIdx{ rs, ri, rd }
-            },
-            _ => bail!("Invalid load operand '{}'", token.get_str(self.source))
+        Ok(if let Dollar = self.peek()?.kind {
+
+        } else {
+            let imm_token = self.optional(Immediate);
+            self.expect(LeftParen)?;
+            let rs = self.parse_reg()?;
+            let next = self.advance()?;
+            match next.kind {
+                Comma => {
+                    if let Some(_) = imm_token { bail!("Offset not allowed on indexed load"); }
+                    let ri = self.parse_reg()?;
+                    self.expect(Comma)?;
+                    let bullshit = self.expect(Immediate)?.get_str(self.source);
+                    if bullshit != "4" { bail!("Expected '4', found '{bullshit}'"); }
+                    self.expect(RightParen)?;
+                    self.expect(Comma)?;
+                    let rd = self.parse_reg()?;
+                    Instruction::LdIdx { rs, ri, rd }
+                },
+                RightParen => {
+                    imm_token.map_or(0, |)
+                },
+                _ => bail!("Expected offset or indexed load, found token '{}'", next.get_str(self.source))
+            }
         })
+        // Ok(match token.kind {
+        //     Dollar => {
+        //         self.advance()?;
+        //         let imm = self.parse_signed_imm()? as u32;
+        //         self.expect(Comma)?;
+        //         let rd = self.parse_reg()?;
+        //         Instruction::LdImm { imm, rd }
+        //     },
+        //     Immediate => {
+        //         let imm = self.parse_signed_imm()?;
+        //         if imm % 4 != 0 { bail!("Load offset is not a multiple of 4") }
+        //         let off: isa::Imm4 = (imm / 4).try_into()?;
+        //         self.expect(LeftParen)?;
+        //         let rs = self.parse_reg()?;
+        //         self.expect(RightParen)?;
+        //         self.expect(Comma)?;
+        //         let rd = self.parse_reg()?;
+        //         Instruction::LdOff { off, rs, rd }
+        //     },
+        //     LeftParen => {
+        //         self.advance()?;
+        //         let rs = self.parse_reg()?;
+        //         self.expect(Comma)?;
+        //         let ri = self.parse_reg()?;
+        //         self.expect(Comma)?;
+        //         let bullshit = self.expect(Immediate)?.get_str(self.source);
+        //         if bullshit != "4" {bail!("Expected '4', found '{bullshit}'")}
+        //         self.expect(RightParen)?;
+        //         self.expect(Comma)?;
+        //         let rd = self.parse_reg()?;
+        //         Instruction::LdIdx{ rs, ri, rd }
+        //     },
+        //     _ => bail!("Invalid load operand '{}'", token.get_str(self.source))
+        // })
     }
 
     fn parse_store(&mut self) -> Result<Instruction> {
@@ -135,7 +175,7 @@ impl<'a> Parser<'a> {
         let token = self.peek()?;
         Ok(match token.kind {
             Immediate => {
-                let imm = self.parse_signed_imm()?;
+                let imm = self.parse_imm_i32()?;
                 if imm % 4 != 0 { bail!("Store offset is not a multiple of 4") }
                 let off: isa::Imm4 = (imm / 4).try_into()?;
                 self.expect(LeftParen)?;
@@ -184,7 +224,7 @@ impl<'a> Parser<'a> {
 
     fn parse_shift(&mut self, kind: TokenType) -> Result<Instruction> {
         self.expect(Dollar)?;
-        let imm = self.parse_unsigned_imm()?;
+        let imm = self.parse_imm_u32()?;
         let signed: i8 = imm.try_into().with_context(|| format!("Shift offset out of bounds: {imm}"))?;
         let off: u8 = match kind {
             Shl => { signed as u8 },
@@ -222,7 +262,7 @@ impl<'a> Parser<'a> {
             Immediate => {
                 match self.peek_two()?.kind {
                     LeftParen => {
-                        let imm = self.parse_signed_imm()?;
+                        let imm = self.parse_imm_i32()?;
                         if imm % 2 != 0 { bail!("Indirect jump offset is not a multiple of 2") }
                         let off: i8 = (imm / 2).try_into()?;
                         self.advance()?;
@@ -231,7 +271,7 @@ impl<'a> Parser<'a> {
                         Instruction::JInd { rd, off: off as u8 }
                     }
                     _ => {
-                        let a = self.parse_unsigned_imm()?;
+                        let a = self.parse_imm_u32()?;
                         Instruction::JAdd { a }
                     }
                 }
@@ -241,7 +281,7 @@ impl<'a> Parser<'a> {
                 let token = self.peek()?;
                 match token.kind {
                     Immediate => {
-                        let imm = self.parse_signed_imm()?;
+                        let imm = self.parse_imm_i32()?;
                         if imm % 4 != 0 { bail!("Double indirect jump offset is not a multiple of 4") }
                         let off: i8 = (imm / 4).try_into()?;
                         self.expect(LeftParen)?;
@@ -269,7 +309,7 @@ impl<'a> Parser<'a> {
 
     fn parse_gpc(&mut self) -> Result<Instruction> {
         self.expect(Dollar)?;
-        let imm = self.parse_unsigned_imm()?;
+        let imm = self.parse_imm_u32()?;
         if imm % 2 != 0 { bail!("PC offset is not a multiple of 2") }
         let off: isa::Imm4 = (imm / 2).try_into()?;
         self.expect(Comma)?;
@@ -279,7 +319,7 @@ impl<'a> Parser<'a> {
 
     fn parse_syscall(&mut self) -> Result<Instruction> {
         self.expect(Dollar)?;
-        let call: u8 = self.parse_unsigned_imm()?.try_into()?;
+        let call: u8 = self.parse_imm_u32()?.try_into()?;
         Ok(Instruction::Sys { call })
     }
 
