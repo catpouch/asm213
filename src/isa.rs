@@ -76,11 +76,11 @@ impl TryFrom<u8> for Register {
     }
 }
 
-impl TryFrom<i32> for Imm4 {
+impl TryFrom<i64> for Imm4 {
     type Error = anyhow::Error;
 
-    fn try_from(value: i32) -> Result<Self, Self::Error> {
-        if value >= -8 && value <= 7 {Ok(Self(value as u8))} else {bail!("Out of bounds signed immediate nibble value: {}", value)}
+    fn try_from(value: i64) -> Result<Self, Self::Error> {
+        if value >= -8 && value <= 7 { Ok(Self(value as u8)) } else { bail!("") }
     }
 }
 
@@ -88,7 +88,7 @@ impl TryFrom<u32> for Imm4 {
     type Error = anyhow::Error;
 
     fn try_from(value: u32) -> Result<Self, Self::Error> {
-        if value <= 15 {Ok(Self(value as u8))} else {bail!("Out of bounds unsigned immediate nibble value: {}", value)}
+        if value <= 15 { Ok(Self(value as u8)) } else { bail!("") }
     }
 }
 

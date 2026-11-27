@@ -9,6 +9,84 @@ pub struct Parser<'a> {
     instructions: Vec<Instruction>
 }
 
+enum RawImm {
+    Hex(u32),
+    Dec(i64)
+}
+
+fn oob(value: &RawImm, bits: u8, signed: bool) -> String {
+    let casted = match value {
+        RawImm::Dec(val) => *val,
+        RawImm::Hex(val) => (*val) as i64
+    };
+    format!("Immediate operand '{casted}' out of bounds for {bits}-bit {}signed value", if signed {""} else {"un"})
+}
+
+impl RawImm {
+    fn try_into_imm32(self, signed: bool) -> Result<isa::Imm32> {
+        let err = || oob(&self, 32, signed);
+        Ok(match self {
+            RawImm::Hex(val) => val,
+            RawImm::Dec(val) => {
+                if signed {
+                    let truncated: i32 = val.try_into().with_context(err)?;
+                    truncated as u32
+                } else {
+                    val.try_into().with_context(err)?
+                }
+            },
+        })
+    }
+
+    fn try_into_imm8(self, signed: bool) -> Result<isa::Imm8> {
+        let err = || oob(&self, 8, signed);
+        Ok(match self {
+            RawImm::Hex(val) => {
+                val.try_into().with_context(err)?
+            },
+            RawImm::Dec(val) => {
+                if signed {
+                    let truncated: i8 = val.try_into().with_context(err)?;
+                    truncated as u8
+                } else {
+                    val.try_into().with_context(err)?
+                }
+            },
+        })
+    }
+
+    fn try_into_imm4(self, signed: bool) -> Result<isa::Imm4> {
+        let err = || oob(&self, 4, signed);
+        Ok(match self {
+            RawImm::Hex(val) => {
+                val.try_into().with_context(err)?
+            },
+            RawImm::Dec(val) => {
+                if signed {
+                    val.try_into().with_context(err)?
+                } else {
+                    let truncated: u32 = val.try_into().with_context(err)?;
+                    truncated.try_into().with_context(err)?
+                }
+            }
+        })
+    }
+
+    fn scale(mut self, factor: u8) -> Result<Self> {
+        match &mut self {
+            RawImm::Hex(val) => {
+                if *val % factor as u32 != 0 { bail!("Immediate operand '{val}' is not a multiple of {factor}"); }
+                *val /= factor as u32;
+            },
+            RawImm::Dec(val) => {
+                if *val % factor as i64 != 0 { bail!("Immediate operand '{val}' is not a multiple of {factor}"); }
+                *val /= factor as i64;
+            }
+        }
+        Ok(self)
+    }
+}
+
 impl<'a> Parser<'a> {
     pub fn new(source: &'a str, tokens: Vec<Token>) -> Result<Self> {
         if !source.is_ascii() {
@@ -44,7 +122,7 @@ impl<'a> Parser<'a> {
 
     fn optional(&mut self, token: TokenType) -> Option<Token> {
         let next = self.peek().ok()?;
-        if next.kind == token { Some(next) } else { None }
+        if next.kind == token { self.advance().ok()?; Some(next) } else { None }
     }
 
     fn peek(&self) -> Result<Token> {
@@ -61,36 +139,41 @@ impl<'a> Parser<'a> {
         Ok(self.tokens[self.current + 1])
     }
 
-    fn parse_imm_token(&self, token: Token) -> Result<i64> {
+    fn parse_imm_token(&self, token: Token) -> Result<RawImm> {
         let lexeme = token.get_str(&self.source);
-        if lexeme.starts_with("0x") {
-            Ok(u64::from_str_radix(&lexeme[2..], 16)? as i64)
+        Ok(if lexeme.starts_with("0x") {
+            RawImm::Hex(u32::from_str_radix(&lexeme[2..], 16)?)
         } else {
-            Ok(lexeme.parse()?)
-        }
+            RawImm::Dec(lexeme.parse()?)
+        })
     }
 
-    fn parse_imm_i32(&mut self) -> Result<i32> {
+    fn parse_imm(&mut self) -> Result<RawImm> {
         let token = self.expect(Immediate)?;
-        Ok(self.parse_imm_token(token)? as i32)
-
-        // let lexeme = token.get_str(&self.source);
-        // if lexeme.starts_with("0x") {
-        //     Ok(u32::from_str_radix(&lexeme[2..], 16)? as i32)
-        // } else {
-        //     Ok(lexeme.parse()?)
-        // }
+        self.parse_imm_token(token)
     }
 
-    fn parse_imm_u32(&mut self) -> Result<u32> {
-        let token = self.expect(Immediate)?;
-        let lexeme = token.get_str(&self.source);
-        if lexeme.starts_with("0x") {
-            Ok(u32::from_str_radix(&lexeme[2..], 16)?)
-        } else {
-            Ok(lexeme.parse()?)
-        }
-    }
+    // fn parse_imm_i32(&mut self) -> Result<i32> {
+    //     let token = self.expect(Immediate)?;
+    //     Ok(self.parse_imm_token(token)? as i32)
+
+    //     // let lexeme = token.get_str(&self.source);
+    //     // if lexeme.starts_with("0x") {
+    //     //     Ok(u32::from_str_radix(&lexeme[2..], 16)? as i32)
+    //     // } else {
+    //     //     Ok(lexeme.parse()?)
+    //     // }
+    // }
+
+    // fn parse_imm_u32(&mut self) -> Result<u32> {
+    //     let token = self.expect(Immediate)?;
+    //     let lexeme = token.get_str(&self.source);
+    //     if lexeme.starts_with("0x") {
+    //         Ok(u32::from_str_radix(&lexeme[2..], 16)?)
+    //     } else {
+    //         Ok(lexeme.parse()?)
+    //     }
+    // }
 
     fn parse_reg(&mut self) -> Result<isa::Register> {
         let token = self.expect(Register)?;
@@ -103,13 +186,17 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_long(&mut self) -> Result<Instruction> {
-        let val = self.parse_imm_i32()? as u32;
+        let val = self.parse_imm()?.try_into_imm32(true)?;
         Ok(Instruction::Long(val))
     }
 
     fn parse_load(&mut self) -> Result<Instruction> {
         Ok(if let Dollar = self.peek()?.kind {
-
+            self.advance()?;
+            let imm = self.parse_imm()?.try_into_imm32(true)?;
+            self.expect(Comma)?;
+            let rd = self.parse_reg()?;
+            Instruction::LdImm { imm, rd }
         } else {
             let imm_token = self.optional(Immediate);
             self.expect(LeftParen)?;
@@ -128,7 +215,12 @@ impl<'a> Parser<'a> {
                     Instruction::LdIdx { rs, ri, rd }
                 },
                 RightParen => {
-                    imm_token.map_or(0, |)
+                    let off = if let Some(token) = imm_token {
+                        self.parse_imm_token(token)?.scale(4)?.try_into_imm4(true)?
+                    } else { 0u32.try_into()? };
+                    self.expect(Comma)?;
+                    let rd = self.parse_reg()?;
+                    Instruction::LdOff { off, rs, rd }
                 },
                 _ => bail!("Expected offset or indexed load, found token '{}'", next.get_str(self.source))
             }
@@ -175,9 +267,7 @@ impl<'a> Parser<'a> {
         let token = self.peek()?;
         Ok(match token.kind {
             Immediate => {
-                let imm = self.parse_imm_i32()?;
-                if imm % 4 != 0 { bail!("Store offset is not a multiple of 4") }
-                let off: isa::Imm4 = (imm / 4).try_into()?;
+                let off = self.parse_imm()?.scale(4)?.try_into_imm4(true)?;
                 self.expect(LeftParen)?;
                 let rd = self.parse_reg()?;
                 self.expect(RightParen)?;
@@ -224,11 +314,10 @@ impl<'a> Parser<'a> {
 
     fn parse_shift(&mut self, kind: TokenType) -> Result<Instruction> {
         self.expect(Dollar)?;
-        let imm = self.parse_imm_u32()?;
-        let signed: i8 = imm.try_into().with_context(|| format!("Shift offset out of bounds: {imm}"))?;
+        let imm = self.parse_imm()?.try_into_imm8(false)? as i8;
         let off: u8 = match kind {
-            Shl => { signed as u8 },
-            Shr => { -signed as u8 },
+            Shl => { imm as u8 },
+            Shr => { -imm as u8 },
             _ => unreachable!()
         };
         self.expect(Comma)?;
@@ -262,16 +351,14 @@ impl<'a> Parser<'a> {
             Immediate => {
                 match self.peek_two()?.kind {
                     LeftParen => {
-                        let imm = self.parse_imm_i32()?;
-                        if imm % 2 != 0 { bail!("Indirect jump offset is not a multiple of 2") }
-                        let off: i8 = (imm / 2).try_into()?;
+                        let off = self.parse_imm()?.scale(2)?.try_into_imm8(true)?;
                         self.advance()?;
                         let rd = self.parse_reg()?;
                         self.expect(RightParen)?;
-                        Instruction::JInd { rd, off: off as u8 }
+                        Instruction::JInd { rd, off }
                     }
                     _ => {
-                        let a = self.parse_imm_u32()?;
+                        let a = self.parse_imm()?.try_into_imm32(false)?;
                         Instruction::JAdd { a }
                     }
                 }
@@ -281,13 +368,11 @@ impl<'a> Parser<'a> {
                 let token = self.peek()?;
                 match token.kind {
                     Immediate => {
-                        let imm = self.parse_imm_i32()?;
-                        if imm % 4 != 0 { bail!("Double indirect jump offset is not a multiple of 4") }
-                        let off: i8 = (imm / 4).try_into()?;
+                        let off = self.parse_imm()?.scale(4)?.try_into_imm8(true)?;
                         self.expect(LeftParen)?;
                         let rd = self.parse_reg()?;
                         self.expect(RightParen)?;
-                        Instruction::JDInd { rd, off: off as u8 }
+                        Instruction::JDInd { rd, off }
                     },
                     LeftParen => {
                         self.advance()?;
@@ -309,9 +394,7 @@ impl<'a> Parser<'a> {
 
     fn parse_gpc(&mut self) -> Result<Instruction> {
         self.expect(Dollar)?;
-        let imm = self.parse_imm_u32()?;
-        if imm % 2 != 0 { bail!("PC offset is not a multiple of 2") }
-        let off: isa::Imm4 = (imm / 2).try_into()?;
+        let off = self.parse_imm()?.scale(2)?.try_into_imm4(false)?;
         self.expect(Comma)?;
         let rd = self.parse_reg()?;
         Ok(Instruction::Gpc { off, rd })
@@ -319,7 +402,7 @@ impl<'a> Parser<'a> {
 
     fn parse_syscall(&mut self) -> Result<Instruction> {
         self.expect(Dollar)?;
-        let call: u8 = self.parse_imm_u32()?.try_into()?;
+        let call: u8 = self.parse_imm()?.try_into_imm8(false)?;
         Ok(Instruction::Sys { call })
     }
 
@@ -348,6 +431,7 @@ impl<'a> Parser<'a> {
                 Sys => { self.parse_syscall()? },
                 _ => { bail!("Invalid token detected: expected instruction or assembler directive, found '{}'", token.get_str(self.source)) }
             };
+            println!("{}", inst);
             self.instructions.push(inst);
         }
 
