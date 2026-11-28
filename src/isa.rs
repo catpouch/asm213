@@ -5,7 +5,7 @@ use anyhow::bail;
 use crate::MAX_REGS;
 
 #[derive(Debug)]
-pub struct Program(pub Vec<Instruction>);
+pub struct Program<'a>(pub Vec<Instruction<'a>>);
 
 // note: immediate values are represented here as they would be in the bytecode, not the assembly.
 // e.g. ld 8(r0), r1 = 0x1201 = LdOff(off: Imm4(2), rs: Register(0), rd: Register(1))
@@ -16,11 +16,11 @@ pub struct Imm4(u8);
 #[derive(Debug, Clone, Copy)]
 pub struct Register(pub u8);
 
-pub type Label = String;
+pub type Label<'a> = &'a str;
 
 // comments indicated signedness of immediate values
 #[derive(Debug)]
-pub enum Instruction {
+pub enum Instruction<'a> {
     LdImm{imm: Imm32, rd: Register}, // signed
     LdOff{off: Imm4, rs: Register, rd: Register}, // signed
     LdIdx{rs: Register, ri: Register, rd: Register},
@@ -37,10 +37,10 @@ pub enum Instruction {
     Deca{rd: Register},
     Not{rd: Register},
     Shft{rd: Register, off: Imm8}, // signed
-    Br{a: Label},
-    Beq{rr: Register, a: Label},
-    Bgt{rr: Register, a: Label},
-    JLab{a: Label},
+    Br{a: Label<'a>},
+    Beq{rr: Register, a: Label<'a>},
+    Bgt{rr: Register, a: Label<'a>},
+    JLab{a: Label<'a>},
     JAdd{a: Imm32}, // unsigned
     JInd{rd: Register, off: Imm8}, // signed
     JDInd{rd: Register, off: Imm8}, // signed
@@ -48,10 +48,10 @@ pub enum Instruction {
     Gpc{off: Imm4, rd: Register}, // unsigned
     Sys{call: Imm8}, // unsigned
     Long(Imm32), // signed
-    Label(Label)
+    Label(Label<'a>)
 }
 
-impl Instruction {
+impl<'a> Instruction<'a> {
     pub fn get_size(&self) -> u32 {
         match self {
             Self::JLab{ .. } | Self::JAdd{ .. } | Self::LdImm{ .. } => 6,
@@ -92,7 +92,7 @@ impl TryFrom<u32> for Imm4 {
     }
 }
 
-impl fmt::Display for Program {
+impl<'a> fmt::Display for Program<'a> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for instruction in &self.0 {
             write!(f, "{instruction}\n")?;
@@ -108,7 +108,7 @@ impl fmt::Display for Register {
     }
 }
 
-impl fmt::Display for Instruction {
+impl<'a> fmt::Display for Instruction<'a> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if !matches!(self, Instruction::Label(_)) {
             write!(f, "\t")?;

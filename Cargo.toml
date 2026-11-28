@@ -1,7 +1,9 @@
 [package]
 name = "asm213"
 version = "0.1.0"
+description = "An assembler for the SM213 toy ISA"
 edition = "2024"
 
 [dependencies]
 anyhow = "1.0.104"
+clap = { version = "4.6.10", features = ["derive"] }

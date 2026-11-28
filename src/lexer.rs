@@ -1,7 +1,5 @@
-use std::{collections::HashMap, range::Range};
+use std::collections::{BTreeMap, HashMap};
 use anyhow::{Result, bail};
-
-pub type Lexeme = Range<usize>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TokenType {
@@ -39,23 +37,24 @@ pub enum TokenType {
 }
 
 #[derive(Clone, Copy)]
-pub struct Token {
+pub struct Token<'a> {
     pub kind: TokenType,
-    pub lexeme: Lexeme
-}
-
-impl Token {
-    pub fn get_str<'a>(&self, source: &'a str) -> &'a str {
-        &source[self.lexeme]
-    }
+    pub lexeme: &'a str
 }
 
 pub struct Lexer<'a> {
+    source_str: &'a str,
     source: &'a [u8],
     start: usize,
     current: usize,
-    tokens: Vec<Token>,
+    tokens: Vec<Token<'a>>,
+    line_map: BTreeMap<usize, u32>,
     keywords: HashMap<&'static str, TokenType>
+}
+
+pub struct LexerOutput<'a> {
+    pub tokens: Vec<Token<'a>>,
+    pub line_map: BTreeMap<usize, u32>,
 }
 
 fn whitespace(char: u8) -> bool {
@@ -103,10 +102,12 @@ impl<'a> Lexer<'a> {
             ("sys", Sys)
         ]);
         Ok(Self {
+            source_str: source,
             source: source.as_bytes(),
             start: 0,
             current: 0,
             tokens: Vec::new(),
+            line_map: BTreeMap::new(),
             keywords
         })
     }
@@ -145,7 +146,8 @@ impl<'a> Lexer<'a> {
     fn add_token(&mut self, kind: TokenType) {
         self.tokens.push(Token {
             kind,
-            lexeme: (self.start..self.current).into()
+            // lexeme: (self.start..self.current).into()
+            lexeme: &self.source_str[self.start..self.current]
         });
     }
 
@@ -209,14 +211,23 @@ impl<'a> Lexer<'a> {
         Ok(())
     }
 
-    pub fn lex(mut self) -> Result<Vec<Token>> {
+    pub fn lex(mut self) -> Result<LexerOutput<'a>> {
+        let mut line = 1;
+        self.line_map.insert(0, 1);
         while !self.at_end() {
+            if self.peek() == b'\n' {
+                line += 1;
+                self.line_map.insert(self.current + 1, line);
+            }
             if whitespace(self.peek()) {
                 self.current += 1;
             } else {
                 self.scan_token()?;
             }
         }
-        Ok(self.tokens)
+        Ok(LexerOutput {
+            tokens: self.tokens,
+            line_map: self.line_map
+        })
     }
 }
