@@ -49,7 +49,7 @@ fn main() -> Result<()> {
     //     println!("{:?}: {}", token.kind, token.get_str(&source));
     // }
 
-    let parser = Parser::new(tokens)?;
+    let parser = Parser::new(&source, tokens)?;
     let program = parser.parse()?;
 
     // println!("{}", program);

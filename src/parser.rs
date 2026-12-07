@@ -3,9 +3,10 @@ use crate::isa::{self, Instruction};
 use anyhow::{Context, Result, bail};
 
 pub struct Parser<'a> {
-    tokens: Vec<Token<'a>>,
+    source: &'a str,
+    tokens: Vec<Token>,
     current: usize,
-    instructions: Vec<Instruction<'a>>
+    instructions: Vec<Instruction>
 }
 
 enum RawImm {
@@ -87,8 +88,12 @@ impl RawImm {
 }
 
 impl<'a> Parser<'a> {
-    pub fn new(tokens: Vec<Token<'a>>) -> Result<Self> {
+    pub fn new(source: &'a str, tokens: Vec<Token>) -> Result<Self> {
+        if !source.is_ascii() {
+            bail!("Input string contains non-ASCII characters!");
+        }
         Ok(Self {
+            source,
             tokens,
             current: 0,
             instructions: Vec::new()
@@ -99,7 +104,7 @@ impl<'a> Parser<'a> {
         self.current == self.tokens.len()
     }
 
-    fn advance(&mut self) -> Result<Token<'a>> {
+    fn advance(&mut self) -> Result<Token> {
         if self.at_end() {
             bail!("Out of tokens!");
         }
@@ -108,37 +113,38 @@ impl<'a> Parser<'a> {
         Ok(token)
     }
 
-    fn expect(&mut self, token: TokenType) -> Result<Token<'a>> {
+    fn expect(&mut self, token: TokenType) -> Result<Token> {
         let found = self.advance()?;
         if found.kind == token { Ok(found) } else {
             bail!("Expected '{:?}', found '{:?}'", token, found.kind);
         }
     }
 
-    fn optional(&mut self, token: TokenType) -> Option<Token<'a>> {
+    fn optional(&mut self, token: TokenType) -> Option<Token> {
         let next = self.peek().ok()?;
         if next.kind == token { self.advance().ok()?; Some(next) } else { None }
     }
 
-    fn peek(&self) -> Result<Token<'a>> {
+    fn peek(&self) -> Result<Token> {
         if self.at_end() {
             bail!("Out of tokens!");
         }
         Ok(self.tokens[self.current])
     }
 
-    fn peek_two(&self) -> Result<Token<'a>> {
+    fn peek_two(&self) -> Result<Token> {
         if self.at_end() {
             bail!("Out of tokens!");
         }
         Ok(self.tokens[self.current + 1])
     }
 
-    fn parse_imm_token(&self, token: Token<'a>) -> Result<RawImm> {
-        Ok(if token.lexeme.starts_with("0x") {
-            RawImm::Hex(u32::from_str_radix(&token.lexeme[2..], 16)?)
+    fn parse_imm_token(&self, token: Token) -> Result<RawImm> {
+        let lexeme = token.get_str(&self.source);
+        Ok(if lexeme.starts_with("0x") {
+            RawImm::Hex(u32::from_str_radix(&lexeme[2..], 16)?)
         } else {
-            RawImm::Dec(token.lexeme.parse()?)
+            RawImm::Dec(lexeme.parse()?)
         })
     }
 
@@ -171,20 +177,24 @@ impl<'a> Parser<'a> {
 
     fn parse_reg(&mut self) -> Result<isa::Register> {
         let token = self.expect(Register)?;
-        let lexeme = &token.lexeme[1..];
+        let lexeme = &token.get_str(self.source)[1..];
         lexeme.parse::<u8>()?.try_into()
     }
 
-    fn parse_label(&mut self) -> Result<&'a str> {
-        Ok(self.expect(Label)?.lexeme)
+    fn parse_label(&mut self) -> Result<isa::Label> {
+        let token = self.expect(Label)?;
+        Ok(isa::Label {
+            label: token.get_str(self.source).to_string(),
+            source: token.lexeme
+        })
     }
 
-    fn parse_long(&mut self) -> Result<Instruction<'a>> {
+    fn parse_long(&mut self) -> Result<Instruction> {
         let val = self.parse_imm()?.try_into_imm32(true)?;
         Ok(Instruction::Long(val))
     }
 
-    fn parse_load(&mut self) -> Result<Instruction<'a>> {
+    fn parse_load(&mut self) -> Result<Instruction> {
         Ok(if let Dollar = self.peek()?.kind {
             self.advance()?;
             let imm = self.parse_imm()?.try_into_imm32(true)?;
@@ -201,7 +211,7 @@ impl<'a> Parser<'a> {
                     if let Some(_) = imm_token { bail!("Offset not allowed on indexed load"); }
                     let ri = self.parse_reg()?;
                     self.expect(Comma)?;
-                    let bullshit = self.expect(Immediate)?.lexeme;
+                    let bullshit = self.expect(Immediate)?.get_str(self.source);
                     if bullshit != "4" { bail!("Expected '4', found '{bullshit}'"); }
                     self.expect(RightParen)?;
                     self.expect(Comma)?;
@@ -216,7 +226,7 @@ impl<'a> Parser<'a> {
                     let rd = self.parse_reg()?;
                     Instruction::LdOff { off, rs, rd }
                 },
-                _ => bail!("Expected offset or indexed load, found token '{}'", next.lexeme)
+                _ => bail!("Expected offset or indexed load, found token '{}'", next.get_str(self.source))
             }
         })
         // Ok(match token.kind {
@@ -255,7 +265,7 @@ impl<'a> Parser<'a> {
         // })
     }
 
-    fn parse_store(&mut self) -> Result<Instruction<'a>> {
+    fn parse_store(&mut self) -> Result<Instruction> {
         let rs = self.parse_reg()?;
         self.expect(Comma)?;
         let token = self.peek()?;
@@ -273,16 +283,16 @@ impl<'a> Parser<'a> {
                 self.expect(Comma)?;
                 let ri = self.parse_reg()?;
                 self.expect(Comma)?;
-                let bullshit = self.expect(Immediate)?.lexeme;
+                let bullshit = self.expect(Immediate)?.get_str(self.source);
                 if bullshit != "4" {bail!("Expected '4', found '{bullshit}'")}
                 self.expect(RightParen)?;
                 Instruction::StIdx { rs, rd, ri }
             },
-            _ => bail!("Invalid store operand '{}'", token.lexeme)
+            _ => bail!("Invalid store operand '{}'", token.get_str(self.source))
         })
     }
 
-    fn parse_binary(&mut self, kind: TokenType) -> Result<Instruction<'a>> {
+    fn parse_binary(&mut self, kind: TokenType) -> Result<Instruction> {
         let rs = self.parse_reg()?;
         self.expect(Comma)?;
         let rd = self.parse_reg()?;
@@ -294,7 +304,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn parse_unary(&mut self, kind: TokenType) -> Result<Instruction<'a>> {
+    fn parse_unary(&mut self, kind: TokenType) -> Result<Instruction> {
         let rd = self.parse_reg()?;
         Ok(match kind {
             Inc => { Instruction::Inc { rd } },
@@ -306,7 +316,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn parse_shift(&mut self, kind: TokenType) -> Result<Instruction<'a>> {
+    fn parse_shift(&mut self, kind: TokenType) -> Result<Instruction> {
         self.expect(Dollar)?;
         let imm = self.parse_imm()?.try_into_imm8(false)? as i8;
         let off: u8 = match kind {
@@ -319,12 +329,12 @@ impl<'a> Parser<'a> {
         Ok(Instruction::Shft { rd, off })
     }
 
-    fn parse_branch(&mut self) -> Result<Instruction<'a>> {
+    fn parse_branch(&mut self) -> Result<Instruction> {
         let a = self.parse_label()?;
         Ok(Instruction::Br { a })
     }
 
-    fn parse_conditional(&mut self, kind: TokenType) -> Result<Instruction<'a>> {
+    fn parse_conditional(&mut self, kind: TokenType) -> Result<Instruction> {
         let rr = self.parse_reg()?;
         self.expect(Comma)?;
         let a = self.parse_label()?;
@@ -335,7 +345,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn parse_jump(&mut self) -> Result<Instruction<'a>> {
+    fn parse_jump(&mut self) -> Result<Instruction> {
         let token = self.peek()?;
         Ok(match token.kind {
             Label => {
@@ -374,19 +384,19 @@ impl<'a> Parser<'a> {
                         self.expect(Comma)?;
                         let ri = self.parse_reg()?;
                         self.expect(Comma)?;
-                        let bullshit = self.expect(Immediate)?.lexeme;
+                        let bullshit = self.expect(Immediate)?.get_str(self.source);
                         if bullshit != "4" {bail!("Expected '4', found '{bullshit}'")}
                         self.expect(RightParen)?;
                         Instruction::JDIdx { rd, ri }
                     },
-                    _ => bail!("Invalid jump operand '{}'", token.lexeme)
+                    _ => bail!("Invalid jump operand '{}'", token.get_str(self.source))
                 }
             },
-            _ => bail!("Invalid jump operand '{}'", token.lexeme)
+            _ => bail!("Invalid jump operand '{}'", token.get_str(self.source))
         })
     }
 
-    fn parse_gpc(&mut self) -> Result<Instruction<'a>> {
+    fn parse_gpc(&mut self) -> Result<Instruction> {
         self.expect(Dollar)?;
         let off = self.parse_imm()?.scale(2)?.try_into_imm4(false)?;
         self.expect(Comma)?;
@@ -394,21 +404,25 @@ impl<'a> Parser<'a> {
         Ok(Instruction::Gpc { off, rd })
     }
 
-    fn parse_syscall(&mut self) -> Result<Instruction<'a>> {
+    fn parse_syscall(&mut self) -> Result<Instruction> {
         self.expect(Dollar)?;
         let call: u8 = self.parse_imm()?.try_into_imm8(false)?;
         Ok(Instruction::Sys { call })
     }
 
-    pub fn parse(mut self) -> Result<isa::Program<'a>> {
+    pub fn parse(mut self) -> Result<isa::Program> {
         while !self.at_end() {
             let token = self.advance()?;
             let inst = match token.kind {
                 Pos => { self.expect(Immediate)?; continue }, // TODO: handle .pos directives
                 Long => { self.parse_long()? },
                 Label => {
+                    let label = token.get_str(self.source).to_string();
                     self.expect(Colon)?;
-                    Instruction::Label(token.lexeme)
+                    Instruction::Label(isa::Label{
+                        label,
+                        source: token.lexeme
+                    })
                 },
                 Ld => { self.parse_load()? },
                 St => { self.parse_store()? },
@@ -422,8 +436,9 @@ impl<'a> Parser<'a> {
                 J => { self.parse_jump()? },
                 Gpc => { self.parse_gpc()? },
                 Sys => { self.parse_syscall()? },
-                _ => { bail!("Invalid token detected: expected instruction or assembler directive, found '{}'", token.lexeme) }
+                _ => { bail!("Invalid token detected: expected instruction or assembler directive, found '{}'", token.get_str(self.source)) }
             };
+            println!("{}", inst);
             self.instructions.push(inst);
         }
 

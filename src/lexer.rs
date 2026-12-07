@@ -1,5 +1,7 @@
-use std::collections::{BTreeMap, HashMap};
+use std::{collections::{HashMap, BTreeMap}, range::Range};
 use anyhow::{Result, bail};
+
+pub type Lexeme = Range<usize>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TokenType {
@@ -37,23 +39,28 @@ pub enum TokenType {
 }
 
 #[derive(Clone, Copy)]
-pub struct Token<'a> {
+pub struct Token {
     pub kind: TokenType,
-    pub lexeme: &'a str
+    pub lexeme: Lexeme
+}
+
+impl Token {
+    pub fn get_str<'a>(&self, source: &'a str) -> &'a str {
+        &source[self.lexeme]
+    }
 }
 
 pub struct Lexer<'a> {
-    source_str: &'a str,
     source: &'a [u8],
     start: usize,
     current: usize,
-    tokens: Vec<Token<'a>>,
+    tokens: Vec<Token>,
     line_map: BTreeMap<usize, u32>,
     keywords: HashMap<&'static str, TokenType>
 }
 
-pub struct LexerOutput<'a> {
-    pub tokens: Vec<Token<'a>>,
+pub struct LexerOutput {
+    pub tokens: Vec<Token>,
     pub line_map: BTreeMap<usize, u32>,
 }
 
@@ -102,7 +109,6 @@ impl<'a> Lexer<'a> {
             ("sys", Sys)
         ]);
         Ok(Self {
-            source_str: source,
             source: source.as_bytes(),
             start: 0,
             current: 0,
@@ -146,8 +152,7 @@ impl<'a> Lexer<'a> {
     fn add_token(&mut self, kind: TokenType) {
         self.tokens.push(Token {
             kind,
-            // lexeme: (self.start..self.current).into()
-            lexeme: &self.source_str[self.start..self.current]
+            lexeme: (self.start..self.current).into()
         });
     }
 
@@ -211,7 +216,7 @@ impl<'a> Lexer<'a> {
         Ok(())
     }
 
-    pub fn lex(mut self) -> Result<LexerOutput<'a>> {
+    pub fn lex(mut self) -> Result<LexerOutput> {
         let mut line = 1;
         self.line_map.insert(0, 1);
         while !self.at_end() {

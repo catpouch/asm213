@@ -4,22 +4,22 @@ use anyhow::{Context, Result, anyhow, bail};
 
 use crate::isa::{self, Label};
 
-pub struct Codegen<'a> {
-    program: isa::Program<'a>,
-    label_table: HashMap<Label<'a>, u32>, // hehe
+pub struct Codegen {
+    program: isa::Program,
+    label_table: HashMap<Label, u32>, // hehe
     address: u32,
     bytes: Vec<u8>,
     byte_buf: u8,
     buf_half: bool // false = first nibble, true = second nibble
 }
 
-pub struct CodegenOutput<'a> {
+pub struct CodegenOutput {
     pub bytes: Vec<u8>,
-    pub label_table: HashMap<Label<'a>, u32>
+    pub label_table: HashMap<Label, u32>
 }
 
-impl<'a> Codegen<'a> {
-    pub fn new(program: isa::Program<'a>) -> Self {
+impl Codegen {
+    pub fn new(program: isa::Program) -> Self {
         Self {
             program,
             label_table: HashMap::new(),
@@ -33,7 +33,7 @@ impl<'a> Codegen<'a> {
     fn scan_labels(&mut self) -> Result<()> {
         for instruction in &self.program.0 {
             if let isa::Instruction::Label(label) = instruction {
-                if self.label_table.insert(label, self.address) != None {
+                if self.label_table.insert(label.clone(), self.address) != None {
                     bail!("Duplicate label '{label}'");
                 }
             }
@@ -43,11 +43,11 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    fn get_label_addr(&self, label: Label<'a>) -> Result<u32> {
+    fn get_label_addr(&self, label: &Label) -> Result<u32> {
         self.label_table.get(label).copied().ok_or_else(|| anyhow!("No such label '{label}'"))
     }
 
-    fn get_label_offset(&self, label: Label<'a>) -> Result<u8> {
+    fn get_label_offset(&self, label: &Label) -> Result<u8> {
         let address = self.get_label_addr(label)?;
         let offset: i8 = (address as i64 - self.address as i64).try_into().with_context(|| format!("Branch at address {} is too far from label '{label}'", self.address))?;
         Ok(offset as u8)
@@ -82,7 +82,7 @@ impl<'a> Codegen<'a> {
         self.write_byte((imm & 0xff) as u8);
     }
 
-    pub fn generate(mut self) -> Result<CodegenOutput<'a>> {
+    pub fn generate(mut self) -> Result<CodegenOutput> {
         self.scan_labels()?;
 
         for instruction in std::mem::take(&mut self.program.0) {
@@ -176,22 +176,22 @@ impl<'a> Codegen<'a> {
                 },
                 Br { a } => {
                     self.write_byte(0x80);
-                    self.write_byte(self.get_label_offset(a)?);
+                    self.write_byte(self.get_label_offset(&a)?);
                 },
                 Beq { rr, a } => {
                     self.write_nibble(0x9);
                     self.write_reg(rr);
-                    self.write_byte(self.get_label_offset(a)?);
+                    self.write_byte(self.get_label_offset(&a)?);
                 },
                 Bgt { rr, a } => {
                     self.write_nibble(0xA);
                     self.write_reg(rr);
-                    self.write_byte(self.get_label_offset(a)?);
+                    self.write_byte(self.get_label_offset(&a)?);
                 },
                 JLab { a } => {
                     self.write_byte(0xB0);
                     self.write_byte(0x00);
-                    self.write_imm32(self.get_label_addr(a)?);
+                    self.write_imm32(self.get_label_addr(&a)?);
                 },
                 JAdd { a } => {
                     self.write_byte(0xB0);

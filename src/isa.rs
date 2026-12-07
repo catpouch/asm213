@@ -2,10 +2,10 @@ use std::fmt;
 
 use anyhow::bail;
 
-use crate::MAX_REGS;
+use crate::{MAX_REGS, lexer};
 
 #[derive(Debug)]
-pub struct Program<'a>(pub Vec<Instruction<'a>>);
+pub struct Program(pub Vec<Instruction>);
 
 // note: immediate values are represented here as they would be in the bytecode, not the assembly.
 // e.g. ld 8(r0), r1 = 0x1201 = LdOff(off: Imm4(2), rs: Register(0), rd: Register(1))
@@ -16,11 +16,15 @@ pub struct Imm4(u8);
 #[derive(Debug, Clone, Copy)]
 pub struct Register(pub u8);
 
-pub type Label<'a> = &'a str;
+#[derive(Debug, Clone)]
+pub struct Label {
+    pub label: String,
+    pub source: lexer::Lexeme
+}
 
 // comments indicated signedness of immediate values
 #[derive(Debug)]
-pub enum Instruction<'a> {
+pub enum Instruction {
     LdImm{imm: Imm32, rd: Register}, // signed
     LdOff{off: Imm4, rs: Register, rd: Register}, // signed
     LdIdx{rs: Register, ri: Register, rd: Register},
@@ -37,10 +41,10 @@ pub enum Instruction<'a> {
     Deca{rd: Register},
     Not{rd: Register},
     Shft{rd: Register, off: Imm8}, // signed
-    Br{a: Label<'a>},
-    Beq{rr: Register, a: Label<'a>},
-    Bgt{rr: Register, a: Label<'a>},
-    JLab{a: Label<'a>},
+    Br{a: Label},
+    Beq{rr: Register, a: Label},
+    Bgt{rr: Register, a: Label},
+    JLab{a: Label},
     JAdd{a: Imm32}, // unsigned
     JInd{rd: Register, off: Imm8}, // signed
     JDInd{rd: Register, off: Imm8}, // signed
@@ -48,10 +52,10 @@ pub enum Instruction<'a> {
     Gpc{off: Imm4, rd: Register}, // unsigned
     Sys{call: Imm8}, // unsigned
     Long(Imm32), // signed
-    Label(Label<'a>)
+    Label(Label)
 }
 
-impl<'a> Instruction<'a> {
+impl Instruction {
     pub fn get_size(&self) -> u32 {
         match self {
             Self::JLab{ .. } | Self::JAdd{ .. } | Self::LdImm{ .. } => 6,
@@ -92,7 +96,28 @@ impl TryFrom<u32> for Imm4 {
     }
 }
 
-impl<'a> fmt::Display for Program<'a> {
+impl PartialEq for Label {
+    fn eq(&self, other: &Self) -> bool {
+        self.label == other.label
+    }
+}
+
+impl Eq for Label {}
+
+impl std::hash::Hash for Label {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.label.hash(state);
+    }
+}
+
+impl fmt::Display for Label {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.label)?;
+        Ok(())
+    }
+}
+
+impl fmt::Display for Program {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for instruction in &self.0 {
             write!(f, "{instruction}\n")?;
@@ -108,7 +133,7 @@ impl fmt::Display for Register {
     }
 }
 
-impl<'a> fmt::Display for Instruction<'a> {
+impl fmt::Display for Instruction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if !matches!(self, Instruction::Label(_)) {
             write!(f, "\t")?;
@@ -137,10 +162,10 @@ impl<'a> fmt::Display for Instruction<'a> {
                     write!(f, "shr ${}, {}", -true_off, rd)
                 }
             },
-            Instruction::Br { a } => write!(f, "br {a}"),
-            Instruction::Beq { rr, a } => write!(f, "beq {}, {a}", rr),
-            Instruction::Bgt { rr, a } => write!(f, "bgt {}, {a}", rr),
-            Instruction::JLab { a } => write!(f, "j {a}"),
+            Instruction::Br { a } => write!(f, "br {}", a.label),
+            Instruction::Beq { rr, a } => write!(f, "beq {}, {}", rr, a.label),
+            Instruction::Bgt { rr, a } => write!(f, "bgt {}, {}", rr, a.label),
+            Instruction::JLab { a } => write!(f, "j {}", a.label),
             Instruction::JAdd { a } => write!(f, "j {:#x}", a),
             Instruction::JInd { rd, off } => write!(f, "j {}({})", (*off as i8) as i16 * 2, rd),
             Instruction::JDInd { rd, off } => write!(f, "j *{}({})", (*off as i8) as i16 * 4, rd),
@@ -148,7 +173,7 @@ impl<'a> fmt::Display for Instruction<'a> {
             Instruction::Gpc { off, rd } => write!(f, "gpc ${}, {}", off.0 as u16 * 2, rd),
             Instruction::Sys { call } => write!(f, "sys ${}", call),
             Instruction::Long(val) => write!(f, ".long {:#x}", val),
-            Instruction::Label(label) => write!(f, "{label}:"),
+            Instruction::Label(label) => write!(f, "{}:", label.label),
         }?;
         Ok(())
     }
