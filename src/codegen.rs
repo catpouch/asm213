@@ -49,7 +49,7 @@ impl Codegen {
 
     fn get_label_offset(&self, label: &Label) -> Result<u8> {
         let address = self.get_label_addr(label)?;
-        let offset: i8 = (address as i64 - self.address as i64).try_into().with_context(|| format!("Branch at address {} is too far from label '{label}'", self.address)).at(label.source)?;
+        let offset: i8 = ((address as i64 - self.address as i64) / 2).try_into().with_context(|| format!("Branch at address {:#010x} is too far from label '{label}' at address {:#010x}", self.address, address)).at(label.source)?;
         Ok(offset as u8)
     }
 
