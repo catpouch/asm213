@@ -1,6 +1,8 @@
 use std::{collections::{HashMap, BTreeMap}, range::Range};
 use anyhow::{Result, bail};
 
+use crate::bail_at;
+
 pub type Lexeme = Range<usize>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,7 +122,7 @@ impl<'a> Lexer<'a> {
 
     fn advance(&mut self) -> Result<u8> {
         if self.at_end() {
-            bail!("EOF reached!");
+            bail_at!(self.get_current_span(), "EOF reached!");
         }
         let char = self.source[self.current];
         self.current += 1;
@@ -132,9 +134,9 @@ impl<'a> Lexer<'a> {
     }
 
     fn expect(&mut self, str: &str) -> Result<()> {
-        let found = str::from_utf8(&self.source[self.current..self.current+str.len()])?;
+        let found = str::from_utf8(&self.source[self.current..self.current+str.len()]).unwrap(); // source is guaranteed UTF-8
         if found != str {
-            bail!("Expected {}, found {}", str, found);
+            bail_at!(self.get_current_span(), "Expected {}, found {}", str, found);
         }
         self.current += str.len();
         Ok(())
@@ -147,6 +149,10 @@ impl<'a> Lexer<'a> {
     // unwrap is guaranteed safe: self.source comes from a string and is never mutated
     fn get_current_token(&self) -> &str {
         str::from_utf8(&self.source[self.start..self.current]).unwrap()
+    }
+
+    fn get_current_span(&self) -> Lexeme {
+        (self.start..self.current).into()
     }
 
     fn add_token(&mut self, kind: TokenType) {
@@ -177,7 +183,7 @@ impl<'a> Lexer<'a> {
             b'.' => {
                 if let Ok(()) = self.expect("pos") {Pos}
                 else if let Ok(()) = self.expect("long") {Long}
-                else {bail!("Expected .pos or .long")}
+                else {bail_at!(self.get_current_span(), "Expected .pos or .long")}
             },
             b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
                 if char == b'r' && num(self.peek()) {
@@ -209,7 +215,7 @@ impl<'a> Lexer<'a> {
                 }
                 Immediate
             },
-            _ => bail!("Invalid token {}", char as char)
+            _ => bail_at!(self.get_current_span(), "Unexpected character '{}'", char as char)
         };
 
         self.add_token(kind);

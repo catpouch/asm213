@@ -112,8 +112,7 @@ impl std::hash::Hash for Label {
 
 impl fmt::Display for Label {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.label)?;
-        Ok(())
+        write!(f, "{}", self.label)
     }
 }
 
@@ -128,8 +127,7 @@ impl fmt::Display for Program {
 
 impl fmt::Display for Register {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "r{}", self.0)?;
-        Ok(())
+        write!(f, "r{}", self.0)
     }
 }
 

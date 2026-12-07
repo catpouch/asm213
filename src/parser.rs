@@ -1,6 +1,7 @@
-use crate::lexer::{Token, TokenType, TokenType::*};
+use crate::{At, bail_at};
+use crate::lexer::{Lexeme, Token, TokenType::{self, *}};
 use crate::isa::{self, Instruction};
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 
 pub struct Parser<'a> {
     source: &'a str,
@@ -10,63 +11,66 @@ pub struct Parser<'a> {
 }
 
 enum RawImm {
-    Hex(u32),
-    Dec(i64)
+    Hex(u32, Lexeme),
+    Dec(i64, Lexeme)
 }
 
-fn oob(value: &RawImm, bits: u8, signed: bool) -> String {
-    let casted = match value {
-        RawImm::Dec(val) => *val,
-        RawImm::Hex(val) => (*val) as i64
+fn oob(value: &RawImm, bits: u8, signed: bool) -> crate::Error {
+    let (casted, source) = match value {
+        RawImm::Dec(val, source) => (*val, *source),
+        RawImm::Hex(val, source) => ((*val) as i64, *source)
     };
-    format!("Immediate operand '{casted}' out of bounds for {bits}-bit {}signed value", if signed {""} else {"un"})
+    crate::Error {
+        source,
+        message: format!("Immediate operand '{casted}' out of bounds for {bits}-bit {}signed value", if signed {""} else {"un"})
+    }
 }
 
 impl RawImm {
     fn try_into_imm32(self, signed: bool) -> Result<isa::Imm32> {
-        let err = || oob(&self, 32, signed);
+        let err = |_| oob(&self, 32, signed);
         Ok(match self {
-            RawImm::Hex(val) => val,
-            RawImm::Dec(val) => {
+            RawImm::Hex(val, _) => val,
+            RawImm::Dec(val, _) => {
                 if signed {
-                    let truncated: i32 = val.try_into().with_context(err)?;
+                    let truncated: i32 = val.try_into().map_err(err)?;
                     truncated as u32
                 } else {
-                    val.try_into().with_context(err)?
+                    val.try_into().map_err(err)?
                 }
             },
         })
     }
 
     fn try_into_imm8(self, signed: bool) -> Result<isa::Imm8> {
-        let err = || oob(&self, 8, signed);
+        let err = |_| oob(&self, 8, signed);
         Ok(match self {
-            RawImm::Hex(val) => {
-                val.try_into().with_context(err)?
+            RawImm::Hex(val, _) => {
+                val.try_into().map_err(err)?
             },
-            RawImm::Dec(val) => {
+            RawImm::Dec(val, _) => {
                 if signed {
-                    let truncated: i8 = val.try_into().with_context(err)?;
+                    let truncated: i8 = val.try_into().map_err(err)?;
                     truncated as u8
                 } else {
-                    val.try_into().with_context(err)?
+                    val.try_into().map_err(err)?
                 }
             },
         })
     }
 
     fn try_into_imm4(self, signed: bool) -> Result<isa::Imm4> {
-        let err = || oob(&self, 4, signed);
+        let err = |_| oob(&self, 4, signed);
         Ok(match self {
-            RawImm::Hex(val) => {
-                val.try_into().with_context(err)?
+            RawImm::Hex(val, _) => {
+                val.try_into().map_err(err)?
             },
-            RawImm::Dec(val) => {
+            RawImm::Dec(val, _) => {
                 if signed {
-                    val.try_into().with_context(err)?
+                    val.try_into().map_err(err)?
                 } else {
-                    let truncated: u32 = val.try_into().with_context(err)?;
-                    truncated.try_into().with_context(err)?
+                    let truncated: u32 = val.try_into().map_err(|e: std::num::TryFromIntError| err(e.into()))?;
+                    truncated.try_into().map_err(err)?
                 }
             }
         })
@@ -74,12 +78,12 @@ impl RawImm {
 
     fn scale(mut self, factor: u8) -> Result<Self> {
         match &mut self {
-            RawImm::Hex(val) => {
-                if *val % factor as u32 != 0 { bail!("Immediate operand '{val}' is not a multiple of {factor}"); }
+            RawImm::Hex(val, source) => {
+                if *val % factor as u32 != 0 { bail_at!(*source, "Immediate operand '{val}' is not a multiple of {factor}"); }
                 *val /= factor as u32;
             },
-            RawImm::Dec(val) => {
-                if *val % factor as i64 != 0 { bail!("Immediate operand '{val}' is not a multiple of {factor}"); }
+            RawImm::Dec(val, source) => {
+                if *val % factor as i64 != 0 { bail_at!(*source, "Immediate operand '{val}' is not a multiple of {factor}"); }
                 *val /= factor as i64;
             }
         }
@@ -116,7 +120,7 @@ impl<'a> Parser<'a> {
     fn expect(&mut self, token: TokenType) -> Result<Token> {
         let found = self.advance()?;
         if found.kind == token { Ok(found) } else {
-            bail!("Expected '{:?}', found '{:?}'", token, found.kind);
+            bail_at!(found.lexeme, "Expected '{:?}', found '{:?}'", token, found.kind);
         }
     }
 
@@ -142,9 +146,9 @@ impl<'a> Parser<'a> {
     fn parse_imm_token(&self, token: Token) -> Result<RawImm> {
         let lexeme = token.get_str(&self.source);
         Ok(if lexeme.starts_with("0x") {
-            RawImm::Hex(u32::from_str_radix(&lexeme[2..], 16)?)
+            RawImm::Hex(u32::from_str_radix(&lexeme[2..], 16).at(token.lexeme)?, token.lexeme)
         } else {
-            RawImm::Dec(lexeme.parse()?)
+            RawImm::Dec(lexeme.parse().at(token.lexeme)?, token.lexeme)
         })
     }
 
@@ -153,32 +157,10 @@ impl<'a> Parser<'a> {
         self.parse_imm_token(token)
     }
 
-    // fn parse_imm_i32(&mut self) -> Result<i32> {
-    //     let token = self.expect(Immediate)?;
-    //     Ok(self.parse_imm_token(token)? as i32)
-
-    //     // let lexeme = token.get_str(&self.source);
-    //     // if lexeme.starts_with("0x") {
-    //     //     Ok(u32::from_str_radix(&lexeme[2..], 16)? as i32)
-    //     // } else {
-    //     //     Ok(lexeme.parse()?)
-    //     // }
-    // }
-
-    // fn parse_imm_u32(&mut self) -> Result<u32> {
-    //     let token = self.expect(Immediate)?;
-    //     let lexeme = token.get_str(&self.source);
-    //     if lexeme.starts_with("0x") {
-    //         Ok(u32::from_str_radix(&lexeme[2..], 16)?)
-    //     } else {
-    //         Ok(lexeme.parse()?)
-    //     }
-    // }
-
     fn parse_reg(&mut self) -> Result<isa::Register> {
         let token = self.expect(Register)?;
         let lexeme = &token.get_str(self.source)[1..];
-        lexeme.parse::<u8>()?.try_into()
+        lexeme.parse::<u8>().at(token.lexeme)?.try_into().at(token.lexeme)
     }
 
     fn parse_label(&mut self) -> Result<isa::Label> {
@@ -208,11 +190,12 @@ impl<'a> Parser<'a> {
             let next = self.advance()?;
             match next.kind {
                 Comma => {
-                    if let Some(_) = imm_token { bail!("Offset not allowed on indexed load"); }
+                    if let Some(t) = imm_token { bail_at!(t.lexeme, "Offset not allowed on indexed load"); }
                     let ri = self.parse_reg()?;
                     self.expect(Comma)?;
-                    let bullshit = self.expect(Immediate)?.get_str(self.source);
-                    if bullshit != "4" { bail!("Expected '4', found '{bullshit}'"); }
+                    let bullshit_token = self.expect(Immediate)?;
+                    let bullshit = bullshit_token.get_str(self.source);
+                    if bullshit != "4" { bail_at!(bullshit_token.lexeme, "Expected '4', found '{bullshit}'"); }
                     self.expect(RightParen)?;
                     self.expect(Comma)?;
                     let rd = self.parse_reg()?;
@@ -221,48 +204,14 @@ impl<'a> Parser<'a> {
                 RightParen => {
                     let off = if let Some(token) = imm_token {
                         self.parse_imm_token(token)?.scale(4)?.try_into_imm4(true)?
-                    } else { 0u32.try_into()? };
+                    } else { 0u32.try_into().unwrap() };
                     self.expect(Comma)?;
                     let rd = self.parse_reg()?;
                     Instruction::LdOff { off, rs, rd }
                 },
-                _ => bail!("Expected offset or indexed load, found token '{}'", next.get_str(self.source))
+                _ => bail_at!(next.lexeme, "Expected offset or indexed load, found token '{}'", next.get_str(self.source))
             }
         })
-        // Ok(match token.kind {
-        //     Dollar => {
-        //         self.advance()?;
-        //         let imm = self.parse_signed_imm()? as u32;
-        //         self.expect(Comma)?;
-        //         let rd = self.parse_reg()?;
-        //         Instruction::LdImm { imm, rd }
-        //     },
-        //     Immediate => {
-        //         let imm = self.parse_signed_imm()?;
-        //         if imm % 4 != 0 { bail!("Load offset is not a multiple of 4") }
-        //         let off: isa::Imm4 = (imm / 4).try_into()?;
-        //         self.expect(LeftParen)?;
-        //         let rs = self.parse_reg()?;
-        //         self.expect(RightParen)?;
-        //         self.expect(Comma)?;
-        //         let rd = self.parse_reg()?;
-        //         Instruction::LdOff { off, rs, rd }
-        //     },
-        //     LeftParen => {
-        //         self.advance()?;
-        //         let rs = self.parse_reg()?;
-        //         self.expect(Comma)?;
-        //         let ri = self.parse_reg()?;
-        //         self.expect(Comma)?;
-        //         let bullshit = self.expect(Immediate)?.get_str(self.source);
-        //         if bullshit != "4" {bail!("Expected '4', found '{bullshit}'")}
-        //         self.expect(RightParen)?;
-        //         self.expect(Comma)?;
-        //         let rd = self.parse_reg()?;
-        //         Instruction::LdIdx{ rs, ri, rd }
-        //     },
-        //     _ => bail!("Invalid load operand '{}'", token.get_str(self.source))
-        // })
     }
 
     fn parse_store(&mut self) -> Result<Instruction> {
@@ -283,12 +232,13 @@ impl<'a> Parser<'a> {
                 self.expect(Comma)?;
                 let ri = self.parse_reg()?;
                 self.expect(Comma)?;
-                let bullshit = self.expect(Immediate)?.get_str(self.source);
-                if bullshit != "4" {bail!("Expected '4', found '{bullshit}'")}
+                let bullshit_token = self.expect(Immediate)?;
+                let bullshit = bullshit_token.get_str(self.source);
+                if bullshit != "4" {bail_at!(bullshit_token.lexeme, "Expected '4', found '{bullshit}'")}
                 self.expect(RightParen)?;
                 Instruction::StIdx { rs, rd, ri }
             },
-            _ => bail!("Invalid store operand '{}'", token.get_str(self.source))
+            _ => bail_at!(token.lexeme, "Invalid store operand '{}'", token.get_str(self.source))
         })
     }
 
@@ -384,15 +334,16 @@ impl<'a> Parser<'a> {
                         self.expect(Comma)?;
                         let ri = self.parse_reg()?;
                         self.expect(Comma)?;
-                        let bullshit = self.expect(Immediate)?.get_str(self.source);
-                        if bullshit != "4" {bail!("Expected '4', found '{bullshit}'")}
+                        let bullshit_token = self.expect(Immediate)?;
+                        let bullshit = bullshit_token.get_str(self.source);
+                        if bullshit != "4" {bail_at!(bullshit_token.lexeme, "Expected '4', found '{bullshit}'")}
                         self.expect(RightParen)?;
                         Instruction::JDIdx { rd, ri }
                     },
-                    _ => bail!("Invalid jump operand '{}'", token.get_str(self.source))
+                    _ => bail_at!(token.lexeme, "Invalid jump operand '{}'", token.get_str(self.source))
                 }
             },
-            _ => bail!("Invalid jump operand '{}'", token.get_str(self.source))
+            _ => bail_at!(token.lexeme, "Invalid jump operand '{}'", token.get_str(self.source))
         })
     }
 
@@ -436,7 +387,7 @@ impl<'a> Parser<'a> {
                 J => { self.parse_jump()? },
                 Gpc => { self.parse_gpc()? },
                 Sys => { self.parse_syscall()? },
-                _ => { bail!("Invalid token detected: expected instruction or assembler directive, found '{}'", token.get_str(self.source)) }
+                _ => { bail_at!(token.lexeme, "Invalid token detected: expected instruction or assembler directive, found '{}'", token.get_str(self.source)) }
             };
             println!("{}", inst);
             self.instructions.push(inst);

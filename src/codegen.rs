@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow};
 
-use crate::isa::{self, Label};
+use crate::{At, bail_at, isa::{self, Label}};
 
 pub struct Codegen {
     program: isa::Program,
@@ -34,7 +34,7 @@ impl Codegen {
         for instruction in &self.program.0 {
             if let isa::Instruction::Label(label) = instruction {
                 if self.label_table.insert(label.clone(), self.address) != None {
-                    bail!("Duplicate label '{label}'");
+                    bail_at!(label.source, "Duplicate label '{label}'");
                 }
             }
             self.address += instruction.get_size();
@@ -44,12 +44,12 @@ impl Codegen {
     }
 
     fn get_label_addr(&self, label: &Label) -> Result<u32> {
-        self.label_table.get(label).copied().ok_or_else(|| anyhow!("No such label '{label}'"))
+        self.label_table.get(label).copied().ok_or_else(|| anyhow!("No such label '{label}'")).at(label.source)
     }
 
     fn get_label_offset(&self, label: &Label) -> Result<u8> {
         let address = self.get_label_addr(label)?;
-        let offset: i8 = (address as i64 - self.address as i64).try_into().with_context(|| format!("Branch at address {} is too far from label '{label}'", self.address))?;
+        let offset: i8 = (address as i64 - self.address as i64).try_into().with_context(|| format!("Branch at address {} is too far from label '{label}'", self.address)).at(label.source)?;
         Ok(offset as u8)
     }
 
