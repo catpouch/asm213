@@ -202,14 +202,14 @@ impl<'a> Parser<'a> {
                     Instruction::LdIdx { rs, ri, rd }
                 },
                 RightParen => {
-                    let off = if let Some(token) = imm_token {
-                        self.parse_imm_token(token)?.scale(4)?.try_into_imm4(true)?
+                    let off = if let Some(t) = imm_token {
+                        self.parse_imm_token(t)?.scale(4)?.try_into_imm4(true)?
                     } else { 0u32.try_into().unwrap() };
                     self.expect(Comma)?;
                     let rd = self.parse_reg()?;
                     Instruction::LdOff { off, rs, rd }
                 },
-                _ => bail_at!(next.lexeme, "Expected offset or indexed load, found token '{}'", next.get_str(self.source))
+                _ => bail_at!(next.lexeme, "Expected offset or indexed load, found '{}'", next.get_str(self.source))
             }
         })
     }
@@ -217,19 +217,13 @@ impl<'a> Parser<'a> {
     fn parse_store(&mut self) -> Result<Instruction> {
         let rs = self.parse_reg()?;
         self.expect(Comma)?;
-        let token = self.peek()?;
-        Ok(match token.kind {
-            Immediate => {
-                let off = self.parse_imm()?.scale(4)?.try_into_imm4(true)?;
-                self.expect(LeftParen)?;
-                let rd = self.parse_reg()?;
-                self.expect(RightParen)?;
-                Instruction::StOff { rs, off, rd }
-            },
-            LeftParen => {
-                self.advance()?;
-                let rd = self.parse_reg()?;
-                self.expect(Comma)?;
+        let imm_token = self.optional(Immediate);
+        self.expect(LeftParen)?;
+        let rd = self.parse_reg()?;
+        let next = self.advance()?;
+        Ok(match next.kind {
+            Comma => {
+                if let Some(t) = imm_token { bail_at!(t.lexeme, "Offset not allowed on indexed store"); }
                 let ri = self.parse_reg()?;
                 self.expect(Comma)?;
                 let bullshit_token = self.expect(Immediate)?;
@@ -238,7 +232,13 @@ impl<'a> Parser<'a> {
                 self.expect(RightParen)?;
                 Instruction::StIdx { rs, rd, ri }
             },
-            _ => bail_at!(token.lexeme, "Invalid store operand '{}'", token.get_str(self.source))
+            RightParen => {
+                let off = if let Some(t) = imm_token {
+                    self.parse_imm_token(t)?.scale(4)?.try_into_imm4(true)?
+                } else { 0u32.try_into().unwrap() };
+                Instruction::StOff { rs, off, rd }
+            },
+            _ => bail_at!(next.lexeme, "Expected offset or indexed store, found '{}'", next.get_str(self.source))
         })
     }
 

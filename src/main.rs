@@ -1,5 +1,5 @@
-use std::{collections::{BTreeMap, HashMap}, fs::{self, File}, io::{self, BufWriter, Write}, path::{Path, PathBuf}};
-use anyhow::Result;
+use std::{collections::BTreeMap, fs::{self, File}, io::{self, BufWriter, Write}, path::{Path, PathBuf}};
+use anyhow::{Result, anyhow};
 use clap::Parser as CliParser;
 
 use crate::{codegen::Codegen, lexer::Lexer, parser::Parser};
@@ -52,23 +52,30 @@ macro_rules! bail_at {
     };
 }
 
-struct AssemblerOutput {
-    bytes: Vec<u8>,
-    line_map: BTreeMap<usize, u32>,
-    label_table: HashMap<isa::Label, u32>
+fn attach_context(e: anyhow::Error, line_map: &BTreeMap<usize, u32>) -> anyhow::Error {
+    match e.chain().find_map(|e| e.downcast_ref::<Error>()) {
+        Some(e) => {
+            let (col_start, line) = line_map.range(..=e.source.start).next_back().expect("Something went very wrong.");
+            let col = e.source.start - col_start + 1;
+            anyhow!("error: {} ({line}:{col})", e.message)
+        },
+        None => {
+            anyhow!("error: {:#}", e)
+        }
+    }
 }
 
-fn assemble(source: String) -> Result<AssemblerOutput> {
+fn assemble(source: String) -> Result<codegen::CodegenOutput> {
     let lexer = Lexer::new(&source)?;
-    let lexer::LexerOutput { tokens, line_map } = lexer.lex()?;
+    let line_map = lexer.scan_lines();
+    let tokens = lexer.lex().map_err(|e| attach_context(e, &line_map))?;
+
 
     let parser = Parser::new(&source, tokens)?;
-    let program = parser.parse()?;
+    let program = parser.parse().map_err(|e| attach_context(e, &line_map))?;
 
     let generator = Codegen::new(program);
-    let codegen::CodegenOutput { bytes, label_table } = generator.generate()?;
-
-    Ok(AssemblerOutput { bytes, line_map, label_table })
+    generator.generate().map_err(|e| attach_context(e, &line_map))
 }
 
 fn main() -> Result<()> {
@@ -92,20 +99,20 @@ fn main() -> Result<()> {
         }
     };
 
-    // TODO: FINISH THIS
-    match assemble(source) {
+    let codegen::CodegenOutput { bytes, label_table } = match assemble(source) {
+        Ok(v) => v,
         Err(e) => {
+            eprintln!("{e:#}");
+            std::process::exit(1);
+        }
+    };
 
-        },
-        Ok(AssemblerOutput { bytes, line_map, label_table }) => {
-            if cli.symbols {
-                for (label, addr) in label_table {
-                    println!("0x{:08x} {label}", addr);
-                }
-            }
-            dest.write(&bytes)?;
+    if cli.symbols {
+        for (label, addr) in label_table {
+            println!("0x{:08x} {label}", addr);
         }
     }
+    dest.write(&bytes)?;
 
     Ok(())
 }

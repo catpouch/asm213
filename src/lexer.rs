@@ -57,13 +57,7 @@ pub struct Lexer<'a> {
     start: usize,
     current: usize,
     tokens: Vec<Token>,
-    line_map: BTreeMap<usize, u32>,
     keywords: HashMap<&'static str, TokenType>
-}
-
-pub struct LexerOutput {
-    pub tokens: Vec<Token>,
-    pub line_map: BTreeMap<usize, u32>,
 }
 
 fn whitespace(char: u8) -> bool {
@@ -115,7 +109,6 @@ impl<'a> Lexer<'a> {
             start: 0,
             current: 0,
             tokens: Vec::new(),
-            line_map: BTreeMap::new(),
             keywords
         })
     }
@@ -222,23 +215,27 @@ impl<'a> Lexer<'a> {
         Ok(())
     }
 
-    pub fn lex(mut self) -> Result<LexerOutput> {
+    pub fn scan_lines(&self) -> BTreeMap<usize, u32> {
+        let mut line_map = BTreeMap::new();
         let mut line = 1;
-        self.line_map.insert(0, 1);
-        while !self.at_end() {
-            if self.peek() == b'\n' {
+        line_map.insert(0, 1);
+        for i in 0..self.source.len() {
+            if self.source[i] == b'\n' {
                 line += 1;
-                self.line_map.insert(self.current + 1, line);
+                line_map.insert(i + 1, line);
             }
+        }
+        line_map
+    }
+
+    pub fn lex(mut self) -> Result<Vec<Token>> {
+        while !self.at_end() {
             if whitespace(self.peek()) {
                 self.current += 1;
             } else {
                 self.scan_token()?;
             }
         }
-        Ok(LexerOutput {
-            tokens: self.tokens,
-            line_map: self.line_map
-        })
+        Ok(self.tokens)
     }
 }

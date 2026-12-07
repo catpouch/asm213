@@ -2,11 +2,13 @@
 test: .long 0xff00
 
 .pos 0x1000
-    ld $0x4, r0
+    ld $0xffffffff, r0
     ld $-5, r1
     ld 4(r2), r3
+    ld (r1), r4
     ld (r4, r5, 4), r6
     st r7, -4(r0)
+    st r6, (r1)
     st r0,(r0,r0,4)
     halt
     nop
